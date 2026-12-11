@@ -1,0 +1,204 @@
+rules_version = '2';
+
+// TruCare NGO — Firestore security rules.
+// Roles live in orgs/{org}/members/{uid}.role and can only be raised by an NGO admin
+// (or the setup script). Consent is set only by the server (/api/guardian).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function memberPath(org) { return /databases/$(database)/documents/orgs/$(org)/members/$(uid()); }
+    function isMember(org) { return signedIn() && exists(memberPath(org)); }
+    function me(org) { return get(memberPath(org)).data; }
+    function isStaff(org) { return isMember(org) && me(org).role in ['counsellor', 'safeguarding'] && me(org).status == 'active'; }
+    function isSG(org) { return isMember(org) && me(org).role == 'safeguarding' && me(org).status == 'active'; }
+    function isAdmin(org) { return isMember(org) && me(org).role == 'admin' && me(org).status == 'active'; }
+    function approvedKid(org) { return isMember(org) && me(org).role == 'kid' && me(org).status == 'active' && me(org).consentStatus == 'approved'; }
+    function changes() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function onlyChanges(keys) { return changes().hasOnly(keys); }
+    function incoming() { return request.resource.data; }
+
+    // Public NGO names (needed by counsellor sign-up and guardian pages)
+    match /orgs/{org} {
+      allow read: if true;
+      allow update: if isAdmin(org) && onlyChanges(['name', 'city', 'officeHours']);
+      allow create, delete: if false;
+
+      match /members/{m} {
+        allow read: if isMember(org) && (
+          uid() == m || isStaff(org) || isAdmin(org) ||
+          (approvedKid(org) && resource.data.role in ['counsellor', 'safeguarding']));
+
+        allow create: if signedIn() && uid() == m && (
+          (incoming().role == 'kid'
+            && incoming().status == 'active'
+            && incoming().consentStatus == 'pending'
+            && incoming().counsellorId == null
+            && incoming().ageBand in ['12-14', '15-18']
+            && incoming().keys().hasOnly(['role', 'status', 'consentStatus', 'alias', 'avatar', 'ageBand', 'language', 'counsellorId', 'inviteCode', 'centre', 'createdAt', 'lastSeen'])
+            && exists(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode))
+            && get(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode)).data.orgId == org
+            && get(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode)).data.active == true)
+          ||
+          (incoming().role == 'counsellor'
+            && incoming().status == 'pending'
+            && incoming().keys().hasOnly(['role', 'status', 'name', 'languages', 'credential', 'bio', 'online', 'createdAt'])));
+
+        allow update: if
+          // a teen edits their own alias / avatar / language
+          (uid() == m && resource.data.role == 'kid' && onlyChanges(['alias', 'avatar', 'language', 'lastSeen']))
+          // a counsellor edits their own profile / online status
+          || (uid() == m && resource.data.role in ['counsellor', 'safeguarding'] && onlyChanges(['online', 'lastSeen', 'name', 'bio', 'photo']))
+          // a counsellor takes on a teen
+          || (isStaff(org) && resource.data.role == 'kid' && onlyChanges(['counsellorId', 'counsellorName']) && incoming().counsellorId == uid())
+          // NGO admin: approve counsellors, change roles, withdraw consent
+          || (isAdmin(org) && m != uid());
+        allow delete: if false;
+      }
+
+      // Teen's private data: encrypted name, birthday, guardian phone. Only the teen can read it.
+      match /private/{u} {
+        allow read, update: if signedIn() && uid() == u;
+        allow create: if signedIn() && uid() == u && incoming().keys().hasOnly(['encName', 'dob', 'guardianPhone', 'guardianRelation', 'createdAt']);
+        allow delete: if false;
+      }
+
+      match /talkRequests/{id} {
+        allow read: if isStaff(org) || isAdmin(org) || (approvedKid(org) && resource.data.kidUid == uid());
+        allow create: if approvedKid(org) && incoming().kidUid == uid() && incoming().status == 'waiting';
+        allow update: if (approvedKid(org) && resource.data.kidUid == uid() && onlyChanges(['status', 'closedAt']) && incoming().status == 'cancelled')
+          || (isStaff(org) && onlyChanges(['status', 'claimedBy', 'claimedByName', 'claimedAt']));
+      }
+
+      match /chats/{kid} {
+        allow get: if (approvedKid(org) && kid == uid()) || isStaff(org);
+        allow list: if (approvedKid(org) && resource.data.kidUid == uid()) || (isStaff(org) && (resource.data.counsellorId == uid() || isSG(org)));
+        allow create: if (approvedKid(org) && kid == uid() && incoming().kidUid == uid() && (incoming().counsellorId == null || incoming().counsellorId == me(org).counsellorId))
+          || (isStaff(org) && incoming().counsellorId == uid());
+        allow update: if (approvedKid(org) && kid == uid() && onlyChanges(['lastText', 'lastAt', 'lastBy', 'unreadForStaff', 'unreadForKid']))
+          || isStaff(org);
+
+        match /messages/{mid} {
+          function chat() { return get(/databases/$(database)/documents/orgs/$(org)/chats/$(kid)).data; }
+          allow read: if (approvedKid(org) && kid == uid()) || (isStaff(org) && (chat().counsellorId == uid() || isSG(org)));
+          allow create: if (approvedKid(org) && kid == uid() && incoming().uid == uid() && incoming().role == 'kid')
+            || (isStaff(org) && chat().counsellorId == uid() && incoming().uid == uid() && incoming().role == 'staff');
+          allow update, delete: if false;
+        }
+      }
+
+      match /notes/{id} {
+        allow read: if isStaff(org);
+        allow create: if isStaff(org) && incoming().authorId == uid();
+      }
+
+      match /availability/{c} {
+        allow read: if isMember(org);
+        allow write: if isStaff(org) && c == uid();
+      }
+
+      match /bookings/{id} {
+        allow read: if isStaff(org) || isAdmin(org) || (approvedKid(org) && resource.data.kidUid == uid());
+        allow create: if approvedKid(org) && incoming().kidUid == uid() && incoming().status == 'confirmed';
+        allow update: if (approvedKid(org) && resource.data.kidUid == uid() && onlyChanges(['status'])) || isStaff(org);
+      }
+
+      // Busy times without names, so teens can see which slots are free
+      match /takenSlots/{id} {
+        allow read: if isMember(org);
+        allow create: if approvedKid(org) && incoming().kidUid == uid() && id == incoming().counsellorId + '_' + string(incoming().start);
+        allow delete: if (approvedKid(org) && resource.data.kidUid == uid()) || isStaff(org);
+      }
+
+      match /circles/{c} {
+        function sameBand() { return resource.data.ageBand == me(org).ageBand; }
+        allow read: if isStaff(org) || isAdmin(org) || (approvedKid(org) && sameBand());
+        allow create: if isAdmin(org);
+        allow update: if isAdmin(org)
+          || (isStaff(org) && (resource.data.hostId == uid() || isSG(org)))
+          || (approvedKid(org) && sameBand() && onlyChanges(['rsvps', 'rsvpInfo'])
+              && incoming().rsvps.toSet().difference(resource.data.rsvps.toSet()).hasOnly([uid()])
+              && resource.data.rsvps.toSet().difference(incoming().rsvps.toSet()).hasOnly([uid()])
+              && incoming().rsvps.size() <= resource.data.maxSpots
+              && incoming().rsvpInfo.diff(resource.data.rsvpInfo).affectedKeys().hasOnly([uid()]));
+
+        function circle() { return get(/databases/$(database)/documents/orgs/$(org)/circles/$(c)).data; }
+        function kidInCircle() { return approvedKid(org) && circle().ageBand == me(org).ageBand; }
+        function canHost() { return isStaff(org) && (circle().hostId == uid() || isSG(org)); }
+
+        match /participants/{p} {
+          allow read: if isStaff(org) || kidInCircle();
+          allow create: if kidInCircle() && p == uid() && incoming().muted == false && incoming().removed == false && incoming().present == true;
+          allow update: if (kidInCircle() && p == uid() && onlyChanges(['present', 'mode', 'rejoinedAt', 'leftAt']))
+            || canHost();
+        }
+        match /messages/{mid} {
+          function seat() { return get(/databases/$(database)/documents/orgs/$(org)/circles/$(c)/participants/$(uid())).data; }
+          allow read: if isStaff(org) || kidInCircle();
+          allow create: if (kidInCircle() && circle().status == 'live' && incoming().uid == uid() && incoming().role == 'kid'
+                            && seat().muted == false && seat().removed == false)
+            || (canHost() && incoming().uid == uid() && incoming().role == 'staff');
+          allow update, delete: if false;
+        }
+      }
+
+      match /raisedHands/{id} {
+        allow create: if approvedKid(org) && incoming().kidUid == uid() && incoming().status == 'new';
+        allow read, update: if isStaff(org);
+      }
+      match /moods/{id} {
+        allow create: if approvedKid(org) && incoming().kidUid == uid();
+        allow read: if isStaff(org);
+      }
+      match /wins/{id} {
+        allow create: if approvedKid(org) && incoming().kidUid == uid();
+        allow read: if isStaff(org);
+      }
+
+      match /concerns/{id} {
+        allow create: if isStaff(org) && incoming().raisedBy == uid() && incoming().status == 'new';
+        allow read: if isSG(org) || (isStaff(org) && resource.data.raisedBy == uid());
+        allow update: if isSG(org);
+      }
+
+      match /audit/{id} {
+        allow create: if (isStaff(org) || isAdmin(org)) && incoming().actorId == uid();
+        allow read: if isSG(org);
+        allow update, delete: if false;
+      }
+
+      match /consents/{k} {
+        allow read: if isAdmin(org);
+        allow update: if isAdmin(org) && onlyChanges(['status', 'updatedAt']);
+      }
+      match /dataRequests/{id} {
+        allow read: if isAdmin(org);
+      }
+    }
+
+    // Each account's NGO link. Role here is informational only (members.role is what counts).
+    match /users/{u} {
+      allow read: if signedIn() && uid() == u;
+      allow create: if signedIn() && uid() == u && incoming().role in ['kid', 'counsellor'] && incoming().keys().hasOnly(['orgId', 'role', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    // Invite codes: anyone can check one code; only that NGO's admin can list or manage them.
+    match /inviteCodes/{code} {
+      allow get: if true;
+      function myOrg() { return get(/databases/$(database)/documents/users/$(uid())).data.orgId; }
+      allow list: if signedIn() && resource.data.orgId == myOrg() && isAdmin(myOrg());
+      allow create: if signedIn() && isAdmin(incoming().orgId);
+      allow update: if (signedIn() && isAdmin(resource.data.orgId) && onlyChanges(['active', 'uses', 'maxUses', 'expiresAt']))
+        || (signedIn() && onlyChanges(['uses']) && incoming().uses == resource.data.uses + 1);
+    }
+
+    // Server-only collections (written by /api/guardian with the Admin SDK)
+    match /consentTokens/{x} { allow read, write: if false; }
+    match /guardianIndex/{x} { allow read, write: if false; }
+    match /guardianOtps/{x} { allow read, write: if false; }
+    match /guardianSessions/{x} { allow read, write: if false; }
+    match /rateLimits/{x} { allow read, write: if false; }
+  }
+}

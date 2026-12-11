@@ -69,7 +69,10 @@ export async function joinAsKid(f) {
   });
   await db.update(P.code(f.code), { uses: op.inc(1) });
   sessionName.set(f.name.trim());
-  const consent = await guardian.startConsent({ orgId: f.orgId, uid: user.uid, alias: f.alias });
+  // If the SMS can't be sent, still finish joining: the teen can tap "Resend SMS" on the next screen.
+  let consent = null;
+  try { consent = await guardian.startConsent({ orgId: f.orgId, uid: user.uid, alias: f.alias }); sessionStorage.removeItem('tc-consent-error'); }
+  catch (e) { sessionStorage.setItem('tc-consent-error', `We couldn’t text your guardian yet: ${e.message}`); }
   return { user, consent };
 }
 

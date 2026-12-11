@@ -13,7 +13,7 @@ export default function JoinWaiting() {
   const nav = useNavigate();
   const [verified, setVerified] = useState(s.user?.emailVerified);
   const [demo, setDemo] = useState(() => { try { return JSON.parse(sessionStorage.getItem('tc-demo-consent')); } catch { return null; } });
-  const [msg, setMsg] = useState('');
+  const [msg, setMsg] = useState(() => sessionStorage.getItem('tc-consent-error') || '');
   const [busy, setBusy] = useState('');
 
   useEffect(() => {
@@ -58,7 +58,7 @@ export default function JoinWaiting() {
         <button type="button" onClick={() => s.signOut().then(() => nav('/'))} className="self-center font-label text-label-md text-on-surface-variant hover:text-primary">Log out</button>
       </FormCard>
 
-      {IS_DEMO && demo && status === 'pending' && (
+      {demo && status === 'pending' && (
         <div className="bg-secondary-container rounded-lg p-5 flex flex-col gap-2">
           <p className="font-label text-label-lg flex items-center gap-2"><Icon name="sms" />Demo: the SMS your guardian would get</p>
           <p className="font-body text-body-sm">“TruCare: your child wants to join their NGO programme. Open the link and enter code <strong className="font-mono">{demo.otp}</strong>.”</p>

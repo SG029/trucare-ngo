@@ -15,7 +15,7 @@ export default function ScheduleCircle() {
   const [f, setF] = useState({ topic: 'exam', title: '', description: '', ageBand: '15-18', hostId: '', date: toDateInput(tomorrow), time: '17:00', duration: 45, maxSpots: 8, repeat: false, weeks: 6 });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const host = staff.find((s) => s.id === f.hostId) || staff[0];
+  const host = staff.find((s) => s.id === f.hostId);
   const avail = useWatch((cb) => watchAvailability(orgId, host.id, cb), [orgId, host?.id], null);
   const start = new Date(`${f.date}T${f.time}`).getTime();
   const availText = avail ? Object.entries(avail.slots || {}).filter(([, v]) => v.length).map(([d]) => DAY_LABEL[d]).join(', ') : '';
@@ -23,7 +23,8 @@ export default function ScheduleCircle() {
   async function publish() {
     setErr('');
     if (!f.title.trim()) { setErr('Give the circle a title.'); return; }
-    if (!host) { setErr('Approve a counsellor first so they can host.'); return; }
+    if (!staff.length) { setErr('Approve a counsellor first so they can host.'); return; }
+    if (!host) { setErr('Choose which counsellor will host this circle.'); return; }
     if (start < Date.now()) { setErr('Pick a time in the future.'); return; }
     setBusy(true);
     const n = f.repeat ? Number(f.weeks) : 1;
@@ -48,7 +49,7 @@ export default function ScheduleCircle() {
               <div className="grid grid-cols-2 gap-2">{Object.keys(AGE_BANDS).map((k) => <button key={k} type="button" onClick={() => setF({ ...f, ageBand: k })} className={cx('h-11 rounded-full font-label text-label-md border', f.ageBand === k ? 'bg-primary border-primary' : 'bg-surface border-outline')}>{k.replace('-', '–')}</button>)}</div>
             </div>
             <Field label="Host counsellor" hint={availText ? `1:1 slots on ${availText}` : undefined}>
-              <Select value={host?.id || ''} onChange={(e) => setF({ ...f, hostId: e.target.value })}>{staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select>
+              <Select value={f.hostId} onChange={(e) => setF({ ...f, hostId: e.target.value })}><option value="">Choose a counsellor…</option>{staff.map((s) => <option key={s.id} value={s.id}>{s.name}{s.role === 'safeguarding' ? ' (safeguarding lead)' : ''}</option>)}</Select>
             </Field>
           </div>
           <div className="grid grid-cols-4 gap-3">

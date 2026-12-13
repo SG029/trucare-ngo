@@ -1,0 +1,26 @@
+[
+  {
+    "test": " ›  › booking.spec.js › counsellor opens availability; teen books, another teen cannot double-book, cancellation frees the slot",
+    "step": "Expect \"soft toBeVisible\"",
+    "durationMs": 10016,
+    "outcome": "failed"
+  },
+  {
+    "test": " ›  › circles.spec.js › admin schedules circles; teens of each age band RSVP, join, interact, and exit a moderated room",
+    "step": "Fixture \"context\"",
+    "durationMs": 4085,
+    "outcome": "completed"
+  },
+  {
+    "test": " ›  › circles.spec.js › admin schedules circles; teens of each age band RSVP, join, interact, and exit a moderated room",
+    "step": "After Hooks",
+    "durationMs": 4460,
+    "outcome": "completed"
+  },
+  {
+    "test": " ›  › signup-teen.spec.js › guardian decline blocks teen access; resend and approval grants access",
+    "step": "Expect \"toBeVisible\"",
+    "durationMs": 10013,
+    "outcome": "failed"
+  }
+]

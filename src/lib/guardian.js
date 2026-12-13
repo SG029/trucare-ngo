@@ -26,6 +26,8 @@ const demo = {
     const t = token(); const code = otp6();
     await db.set(`consentTokens/${t}`, { orgId, kidUid: uid, alias, otpHash: await sha(code), createdAt: Date.now(), expiresAt: Date.now() + 7 * 864e5, attempts: 0 });
     await db.set(`${P.consents(orgId)}/${uid}`, { kidUid: uid, alias, guardianPhone: priv?.guardianPhone || '', relation: priv?.guardianRelation || '', method: 'SMS OTP', status: 'pending', updatedAt: Date.now() });
+    const m = await db.get(P.member(orgId, uid));
+    if (m && m.consentStatus === 'declined') await db.update(P.member(orgId, uid), { consentStatus: 'pending' });
     const phone = priv?.guardianPhone || '';
     const idxPath = `guardianIndex/${(await sha(phone.replace(/\D/g, '').slice(-10))).slice(0, 24)}`;
     const idx = (await db.get(idxPath)) || { kids: [] };

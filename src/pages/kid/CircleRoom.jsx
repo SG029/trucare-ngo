@@ -13,7 +13,9 @@ export default function CircleRoom() {
   const nav = useNavigate();
   const { member, orgId } = useSession();
   const c = useWatch((cb) => watchCircle(orgId, id, cb), [orgId, id], undefined);
-  const people = useWatch((cb) => watchParticipants(orgId, id, cb), [orgId, id], []);
+  const peopleRaw = useWatch((cb) => watchParticipants(orgId, id, cb), [orgId, id], undefined);
+  const people = peopleRaw || [];
+  const peopleLoaded = peopleRaw !== undefined;
   const messages = useWatch((cb) => watchCircleMessages(orgId, id, cb), [orgId, id], undefined);
   const staff = useStaffList(orgId);
   const now = useNow(1000);
@@ -21,7 +23,10 @@ export default function CircleRoom() {
   const [hand, setHand] = useState(false);
 
   const me = people.find((p) => p.id === member.id);
-  useEffect(() => { if (c && !me && people.length >= 0) joinCircleRoom(orgId, id, member, 'text').catch(() => {}); }, [c?.id]); // eslint-disable-line
+  // Mark this teen as present whenever they're on the room page (also after a reload, or after React
+  // re-mounts the page in development), unless the host removed them or the circle has ended.
+  const needsSeat = !!c && c.ageBand === member.ageBand && c.status !== 'ended' && peopleLoaded && (!me || (!me.present && !me.removed));
+  useEffect(() => { if (needsSeat) joinCircleRoom(orgId, id, member, me?.mode || 'text').catch(() => {}); }, [needsSeat]); // eslint-disable-line
   useEffect(() => () => { leaveCircleRoom(orgId, id, member.id); }, [orgId, id, member.id]);
   useEffect(() => { if (c?.status === 'ended') nav(`/app/circles/${id}/after`, { replace: true, state: { hand } }); }, [c?.status]); // eslint-disable-line
 

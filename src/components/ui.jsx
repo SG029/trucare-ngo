@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { cx, AVATAR_BG, initials } from '../lib/util';
 import ICONS from '../lib/iconmap';
@@ -112,32 +112,38 @@ export function Modal({ open, onClose, children, className = '', labelledBy }) {
   );
 }
 
+// Field links its label to the input inside it (via an id shared through context), so the
+// label's accessible name is just the label text — buttons inside the field don't leak into it.
+const FieldIdCtx = createContext(null);
 export function Field({ label, hint, error, right, children, className = '' }) {
+  const id = useId();
   return (
-    <label className={cx('flex flex-col gap-1.5', className)}>
+    <div className={cx('flex flex-col gap-1.5', className)}>
       {(label || right) && (
         <span className="flex items-center justify-between gap-2">
-          <span className="font-label text-label-md text-on-surface">{label}</span>
+          {label && <label htmlFor={id} className="font-label text-label-md text-on-surface">{label}</label>}
           {right}
         </span>
       )}
-      {children}
+      <FieldIdCtx.Provider value={id}>{children}</FieldIdCtx.Provider>
       {hint && !error && <span className="font-body text-label-sm text-on-surface-variant">{hint}</span>}
       {error && <span className="font-body text-label-sm text-error flex items-center gap-1"><Icon name="error" className="text-base" />{error}</span>}
-    </label>
+    </div>
   );
 }
+const useFieldId = (id) => { const ctx = useContext(FieldIdCtx); return id || ctx || undefined; };
 
 export const inputCls = 'w-full min-h-[46px] rounded-md bg-surface border border-outline px-4 py-2.5 font-body text-body-md text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary transition';
-export const Input = (p) => <input {...p} className={cx(/(^|\s)!?w-/.test(p.className || '') ? inputCls.replace('w-full ', '') : inputCls, p.className)} />;
-export const Textarea = (p) => <textarea rows={3} {...p} className={cx(inputCls, 'resize-y', p.className)} />;
+export const Input = (p) => { const id = useFieldId(p.id); return <input {...p} id={id} className={cx(/(^|\s)!?w-/.test(p.className || '') ? inputCls.replace('w-full ', '') : inputCls, p.className)} />; };
+export const Textarea = (p) => { const id = useFieldId(p.id); return <textarea rows={3} {...p} id={id} className={cx(inputCls, 'resize-y', p.className)} />; };
 export const Select = ({ children, className = '', ...p }) => {
   const toks = className.split(/\s+/).filter(Boolean);
   const wrap = toks.filter((t) => /^(w-|max-w-|flex-|self-)/.test(t)).join(' ');
   const inner = toks.filter((t) => !/^(w-|max-w-|flex-|self-)/.test(t)).join(' ');
+  const id = useFieldId(p.id);
   return (
   <div className={cx('relative', wrap)}>
-    <select {...p} className={cx(inputCls, 'appearance-none pr-10 bg-none', inner)}>{children}</select>
+    <select {...p} id={id} className={cx(inputCls, 'appearance-none pr-10 bg-none', inner)}>{children}</select>
     <Icon name="expand_more" className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-on-surface-variant" />
   </div>
   );

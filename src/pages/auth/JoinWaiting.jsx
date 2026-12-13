@@ -58,9 +58,9 @@ export default function JoinWaiting() {
         <button type="button" onClick={() => s.signOut().then(() => nav('/'))} className="self-center font-label text-label-md text-on-surface-variant hover:text-primary">Log out</button>
       </FormCard>
 
-      {demo && status === 'pending' && (
+      {demo && status !== 'approved' && (
         <div className="bg-secondary-container rounded-lg p-5 flex flex-col gap-2">
-          <p className="font-label text-label-lg flex items-center gap-2"><Icon name="sms" />Demo: the SMS your guardian would get</p>
+          <p className="font-label text-label-lg flex items-center gap-2"><Icon name="sms" />{IS_DEMO ? 'Demo' : 'Testing mode'}: the SMS your guardian would get</p>
           <p className="font-body text-body-sm">“TruCare: your child wants to join their NGO programme. Open the link and enter code <strong className="font-mono">{demo.otp}</strong>.”</p>
           <a href={demo.link} target="_blank" rel="noreferrer" className="font-label text-label-md text-primary underline break-all">Open guardian page ↗</a>
         </div>

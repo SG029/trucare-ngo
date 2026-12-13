@@ -2,7 +2,9 @@
 // Runs with the Firebase Admin SDK, so OTPs are checked on the server and nobody can approve
 // consent from the browser. Configure in Vercel → Settings → Environment Variables:
 //   FIREBASE_SERVICE_ACCOUNT   the full service-account JSON (one line)   ← required
-//   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM                     ← optional, sends real SMS
+//   SMS_PROVIDER = msg91 | twilio                                         ← which SMS service to use
+//   MSG91_AUTH_KEY, MSG91_CONSENT_TEMPLATE_ID, MSG91_OTP_TEMPLATE_ID       ← for MSG91 (DLT-approved flows)
+//   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM                     ← for Twilio
 //   ALLOW_DEV_OTP=true                                                     ← optional, testing only: show the OTP on screen when no SMS provider is set
 import crypto from 'node:crypto';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
@@ -22,20 +24,50 @@ function admin() {
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const otp6 = () => String(crypto.randomInt(100000, 1000000));
-const token = () => crypto.randomBytes(16).toString('hex');
+const token = () => crypto.randomBytes(12).toString('hex'); // 24 chars — fits a DLT {#var#} (max 30)
 const digits10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const devOtp = () => process.env.ALLOW_DEV_OTP === 'true' && !process.env.TWILIO_ACCOUNT_SID;
+const smsProvider = () => {
+  const p = (process.env.SMS_PROVIDER || '').toLowerCase();
+  if (p === 'msg91' && process.env.MSG91_AUTH_KEY) return 'msg91';
+  if ((p === 'twilio' || !p) && process.env.TWILIO_ACCOUNT_SID) return 'twilio';
+  return null;
+};
+const devOtp = () => process.env.ALLOW_DEV_OTP === 'true' && !smsProvider();
 
-async function sendSms(to, body) {
+// The exact wording of each SMS. For MSG91 these must match your DLT-approved templates,
+// with ##ngo##, ##link## and ##code## as the variables.
+const TEXTS = {
+  consent: (v) => `TruCare: Your child wants to join the ${v.ngo} programme. Review and decide at ${v.link} Code: ${v.code}. Chats are never shared with you.`,
+  otp: (v) => `TruCare: Your verification code is ${v.code}. It expires in 10 minutes.`,
+};
+
+// Returns true if an SMS was sent, false if no provider is configured.
+async function sendSms(to, kind, vars) {
+  const provider = smsProvider();
+  if (!provider) return false;
+  const d = digits10(to);
+
+  if (provider === 'msg91') {
+    const templateId = kind === 'consent' ? process.env.MSG91_CONSENT_TEMPLATE_ID : process.env.MSG91_OTP_TEMPLATE_ID;
+    if (!templateId) throw fail(500, `SMS template for "${kind}" is not set up yet.`);
+    const r = await fetch('https://control.msg91.com/api/v5/flow', {
+      method: 'POST',
+      headers: { authkey: process.env.MSG91_AUTH_KEY, 'Content-Type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ template_id: templateId, short_url: '0', recipients: [{ mobiles: `91${d}`, ...vars }] }),
+    });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok || out.type === 'error') { console.error('MSG91', r.status, out); throw fail(502, 'We couldn’t send the SMS. Please check the number and try again.'); }
+    return true;
+  }
+
   const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: tok, TWILIO_FROM: from } = process.env;
-  if (!sid || !tok || !from) return false;
   const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
     method: 'POST',
     headers: { Authorization: `Basic ${Buffer.from(`${sid}:${tok}`).toString('base64')}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ To: `+91${digits10(to)}`, From: from, Body: body }),
+    body: new URLSearchParams({ To: `+91${d}`, From: from, Body: TEXTS[kind](vars) }),
   });
-  if (!r.ok) throw fail(502, 'We couldn’t send the SMS. Please check the number and try again.');
+  if (!r.ok) { console.error('Twilio', r.status, await r.text().catch(() => '')); throw fail(502, 'We couldn’t send the SMS. Please check the number and try again.'); }
   return true;
 }
 
@@ -73,12 +105,13 @@ const actions = {
     const phone = priv.data().guardianPhone;
     const t = token(); const code = otp6();
     await db.doc(`consentTokens/${t}`).set({ orgId, kidUid: user.uid, alias: member.data().alias, otpHash: sha(code), createdAt: Date.now(), expiresAt: Date.now() + 7 * 864e5, attempts: 0 });
+    if (member.data().consentStatus === 'declined') await db.doc(`orgs/${orgId}/members/${user.uid}`).update({ consentStatus: 'pending' });
     await db.doc(`orgs/${orgId}/consents/${user.uid}`).set({ kidUid: user.uid, alias: member.data().alias, guardianPhone: phone, relation: priv.data().guardianRelation || '', method: 'SMS OTP', status: 'pending', updatedAt: Date.now() }, { merge: true });
     await db.doc(`guardianIndex/${sha(digits10(phone)).slice(0, 24)}`).set({ kids: FieldValue.arrayUnion({ orgId, kidUid: user.uid }) }, { merge: true });
     const origin = /^https?:\/\/[^/]+$/.test(body.origin || '') ? body.origin : `https://${req.headers.host}`;
     const link = `${origin}/consent/${t}`;
     const ngo = org.data()?.name || 'their NGO';
-    const sent = await sendSms(phone, `TruCare: your child wants to join the ${ngo} programme. Review and decide here: ${link} Code: ${code}. TruCare never shows you their chats.`);
+    const sent = await sendSms(phone, 'consent', { ngo: ngo.slice(0, 30), link, code, token: t });
     if (!sent && !devOtp()) throw fail(500, 'SMS is not set up yet. Ask your NGO to finish the TruCare setup.');
     return { sent: true, ...(sent ? {} : { demo: { link, otp: code } }) };
   },
@@ -114,7 +147,7 @@ const actions = {
     await db.doc(`guardianOtps/${sha(d).slice(0, 24)}`).set({ otpHash: sha(code), expiresAt: Date.now() + 10 * 60000, attempts: 0 });
     // Always answer the same way so nobody can test which numbers are registered
     if (idx.exists) {
-      const sent = await sendSms(d, `TruCare: your verification code is ${code}. It expires in 10 minutes.`);
+      const sent = await sendSms(d, 'otp', { code });
       if (!sent && devOtp()) return { sent: true, demo: { otp: code } };
       if (!sent) throw fail(500, 'SMS is not set up yet. Please contact the NGO.');
     }

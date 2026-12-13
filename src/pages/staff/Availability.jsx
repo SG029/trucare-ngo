@@ -20,7 +20,8 @@ export default function Availability() {
   const [toast, showToast] = useToast();
   useEffect(() => { if (remote && !dirty) setA(remote); }, [remote]); // eslint-disable-line
 
-  const week = useMemo(() => [...Array(7)].map((_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow + i); return d; }), []);
+  // Next 7 days starting today. Slots repeat weekly by weekday; bookings show on their actual date.
+  const week = useMemo(() => [...Array(7)].map((_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + i); return d; }), []);
   if (!a) return null;
 
   const has = (day, hm) => (a.slots[day] || []).some((s) => s.slice(0, 2) === hm.slice(0, 2));
@@ -36,7 +37,7 @@ export default function Availability() {
 
   return (
     <>
-      <PageHeader title="Availability" sub="Click or drag on the calendar to open 1:1 slots. They repeat every week.">
+      <PageHeader title="Availability" sub="The next 7 days. Click or drag to open 1:1 slots — they repeat every week on the same weekday.">
         <span className="flex items-center gap-4 font-label text-label-sm"><span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-primary" />Booked</span><span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-card-peach border border-outline" />Open</span></span>
         <Button disabled={!dirty} onClick={async () => { await saveAvailability(orgId, member.id, a); setDirty(false); showToast('Availability saved'); }}>Save changes</Button>
       </PageHeader>
